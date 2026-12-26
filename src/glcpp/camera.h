@@ -41,6 +41,8 @@ namespace glcpp
         float zoom_;
         float x_angle_ = 0.0f;
         float y_angle_ = 0.0f;
+        glm::vec3 orbit_pivot_{0.0f};
+        void set_orbit_pivot(const glm::vec3 &pivot) { orbit_pivot_ = pivot; x_angle_ = y_angle_ = 0.0f; }
 
         // constructor with vectors
         Camera(glm::vec3 position = glm::vec3(0.0f, 0.0f, 0.0f), 

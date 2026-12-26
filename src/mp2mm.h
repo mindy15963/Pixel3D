@@ -1,5 +1,5 @@
-#ifndef SRC_PROCESS_H
-#define SRC_PROCESS_H
+#ifndef SRC_MP2MM_H
+#define SRC_MP2MM_H
 
 #include <iostream>
 #include <filesystem>
@@ -11,8 +11,9 @@ class Mp2mm
 public:
         Mp2mm() = default;
         ~Mp2mm();
-        static void executeProcess(const char *process_name, std::string arg, std::atomic<bool> &is_done);
-        bool open();
+        static void executeProcess(std::string process_name, std::string arg, std::atomic<bool> &is_done);
+        bool open(bool live = false);
+        bool is_running() const { return !is_done_.load(); }
 
 private:
         std::thread worker_;

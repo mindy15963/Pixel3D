@@ -4,14 +4,17 @@
 
 namespace glcpp
 {
-    Mesh::Mesh(std::vector<Vertex> vertices, std::vector<unsigned int> indices, std::vector<Texture> textures)
-        : vertices_(vertices), indices_(indices), textures_(textures)
+    Mesh::Mesh(std::vector<Vertex> vertices, std::vector<unsigned int> indices, std::vector<Texture> textures,
+               const glm::vec4 &material_color)
+        : vertices_(vertices), indices_(indices), textures_(textures), material_color_(material_color)
     {
         setup_mesh();
     }
     void Mesh::draw(Shader &shader)
     {
         // bind appropriate textures
+        bool has_diffuse_texture = false;
+        bool has_mask = false;
         unsigned int diffuseNr = 1;
         unsigned int specularNr = 1;
         unsigned int normalNr = 1;
@@ -23,19 +26,34 @@ namespace glcpp
             std::string number;
             std::string name = textures_[i].type;
             if (name == "texture_diffuse")
+            {
                 number = std::to_string(diffuseNr++);
+                has_diffuse_texture = has_diffuse_texture || textures_[i].id != 0;
+            }
             else if (name == "texture_specular")
                 number = std::to_string(specularNr++); // transfer unsigned int to string
             else if (name == "texture_normal")
                 number = std::to_string(normalNr++); // transfer unsigned int to string
             else if (name == "texture_height")
                 number = std::to_string(heightNr++); // transfer unsigned int to string
+            else if (name == "texture_mask")
+            {
+                number = "1";
+                has_mask = textures_[i].id != 0;
+            }
 
             // now set the sampler to the correct texture unit
             glUniform1i(glGetUniformLocation(shader.id_, (name + number).c_str()), i);
             // and finally bind the texture
             glBindTexture(GL_TEXTURE_2D, textures_[i].id);
         }
+        shader.set_int("hasDiffuseTexture", has_diffuse_texture ? 1 : 0);
+        shader.set_int("hasMaterialMask", has_mask ? 1 : 0);
+        shader.set_vec3("materialMaskColor", mask_color_);
+        shader.set_vec4("materialDiffuse", material_color_);
+        shader.set_vec3("materialSpecular", specular_);
+        shader.set_vec3("materialEmission", emission_);
+        shader.set_float("materialShininess", shininess_);
 
         // draw mesh
         glBindVertexArray(VAO_);
@@ -82,6 +100,10 @@ namespace glcpp
         // weights
         glEnableVertexAttribArray(6);
         glVertexAttribPointer(6, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void *)offsetof(Vertex, weights));
+        glEnableVertexAttribArray(7);
+        glVertexAttribPointer(7, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void *)offsetof(Vertex, color));
+        glEnableVertexAttribArray(8);
+        glVertexAttribIPointer(8, 1, GL_INT, sizeof(Vertex), (void *)offsetof(Vertex, rigid_bone_id));
         glBindVertexArray(0);
     }
 }

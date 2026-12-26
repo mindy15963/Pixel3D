@@ -9,3 +9,12 @@ tmp/
 
 .vs/
 dist/
+
+# Local builds and archived outputs
+build-native/
+build-*/
+dist-*/
+_archive/
+mp2mm-env*/
+.conda-pkgs/
+*.log

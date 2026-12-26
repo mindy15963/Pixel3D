@@ -15,6 +15,30 @@
 
 namespace ui
 {
+    static std::string choose_save_path(const char *description, const char *extension, const char *name)
+    {
+        nfdu8filteritem_t filter{description, extension};
+        nfdu8char_t *path = nullptr;
+        if (NFD_SaveDialogU8(&path, &filter, 1, nullptr, name) != NFD_OKAY)
+            return {};
+        std::string result(path);
+        NFD_FreePathU8(path);
+        return result;
+    }
+
+    static std::string choose_import_path()
+    {
+        nfdu8filteritem_t filters[] = {
+            {"Models and animations", "fbx,gltf,glb,obj,dae,pmx,md5mesh,3ds,ply,stl,json"},
+            {"Motion JSON", "json"}
+        };
+        nfdu8char_t *path = nullptr;
+        if (NFD_OpenDialogU8(&path, filters, 2, nullptr) != NFD_OKAY)
+            return {};
+        std::string result(path);
+        NFD_FreePathU8(path);
+        return result;
+    }
     MainLayer::MainLayer() = default;
 
     MainLayer::~MainLayer() = default;
@@ -158,6 +182,33 @@ namespace ui
             }
             ifd::FileDialog::Instance().Close();
         }
+        if (ifd::FileDialog::Instance().IsDone("ExportAnimation"))
+        {
+            if (ifd::FileDialog::Instance().HasResult())
+            {
+                context_.menu_context.export_path = ifd::FileDialog::Instance().GetResult().u8string();
+                context_.menu_context.clicked_export_animation = true;
+            }
+            ifd::FileDialog::Instance().Close();
+        }
+        if (ifd::FileDialog::Instance().IsDone("ExportAnimationFbx"))
+        {
+            if (ifd::FileDialog::Instance().HasResult())
+            {
+                context_.menu_context.export_path = ifd::FileDialog::Instance().GetResult().u8string();
+                context_.menu_context.clicked_export_fbx = true;
+            }
+            ifd::FileDialog::Instance().Close();
+        }
+        if (ifd::FileDialog::Instance().IsDone("ExportSprites"))
+        {
+            if (ifd::FileDialog::Instance().HasResult())
+            {
+                context_.menu_context.export_path = ifd::FileDialog::Instance().GetResult().u8string();
+                context_.menu_context.clicked_export_sprites = true;
+            }
+            ifd::FileDialog::Instance().Close();
+        }
     }
 
     void MainLayer::draw_menu_bar(float fps)
@@ -168,14 +219,33 @@ namespace ui
             {
                 if (ImGui::MenuItem("Import: model, animation", NULL, nullptr))
                 {
-
-                    ifd::FileDialog::Instance().Open("Import", "import", "model {.obj,.dae,.pmx,.fbx,.md5mesh,.gltf,.json},.*");
-
+                    context_.menu_context.path = choose_import_path();
+                    context_.menu_context.clicked_import_model = !context_.menu_context.path.empty();
+                    context_.menu_context.import_error.clear();
+                    import_error_.clear();
                 }
                 ImGui::Separator();
-                if (ImGui::MenuItem("Export: animation", NULL, nullptr))
+                if (ImGui::MenuItem("Export: animation JSON", NULL, nullptr))
                 {
-                    context_.menu_context.clicked_export_animation = true;
+                    context_.menu_context.export_path = choose_save_path("JSON animation", "json", "animation.json");
+                    context_.menu_context.clicked_export_animation = !context_.menu_context.export_path.empty();
+                }
+                if (ImGui::MenuItem("Export: animation FBX", NULL, nullptr))
+                {
+                    context_.menu_context.export_path = choose_save_path("FBX animation", "fbx", "animation.fbx");
+                    context_.menu_context.clicked_export_fbx = !context_.menu_context.export_path.empty();
+                }
+                if (ImGui::MenuItem("Export: sprite frame sequence (ZIP)", NULL, nullptr))
+                {
+                    context_.menu_context.export_path = choose_save_path("ZIP archive", "zip", "sprites.zip");
+                    context_.menu_context.clicked_export_sprites = !context_.menu_context.export_path.empty();
+                    context_.menu_context.sprites_zip = true;
+                }
+                if (ImGui::MenuItem("Export: sprite frame sequence (PNG files)", NULL, nullptr))
+                {
+                    context_.menu_context.export_path = choose_save_path("PNG sequence base name", "png", "sprites.png");
+                    context_.menu_context.clicked_export_sprites = !context_.menu_context.export_path.empty();
+                    context_.menu_context.sprites_zip = false;
                 }
 
                 ImGui::EndMenu();
@@ -186,6 +256,12 @@ namespace ui
                 "Export: {animation glft2}");
 
             ImGui::Text("fps: %.2f", fps);
+            if (importing_) { ImGui::SameLine(); ImGui::TextUnformatted("Loading animation..."); }
+            if (!import_error_.empty())
+            {
+                ImGui::SameLine();
+                ImGui::TextUnformatted(import_error_.c_str());
+            }
 
             ImGui::EndMenuBar();
         }
@@ -223,6 +299,10 @@ namespace ui
         return scene_layer_map_[title]->get_is_hovered();
     }
     const UiContext &MainLayer::get_context() const
+    {
+        return context_;
+    }
+    UiContext &MainLayer::get_mutable_context()
     {
         return context_;
     }

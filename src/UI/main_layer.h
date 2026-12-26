@@ -26,7 +26,12 @@ namespace ui
     {
         bool clicked_import_model{false};
         bool clicked_export_animation{false};
+        bool clicked_export_fbx{false};
+        bool clicked_export_sprites{false};
+        bool sprites_zip{true};
         std::string path{""};
+        std::string export_path{""};
+        std::string import_error{};
     };
 
     struct UiContext
@@ -53,12 +58,17 @@ namespace ui
         void draw_model_properties(Scene *scene);
         void draw_hierarchy_layer(glcpp::Entity *entity);
         void draw_timeline(Scene *scene);
+        void set_importing(bool value) { importing_ = value; }
+        void set_import_error(std::string value) { import_error_ = std::move(value); }
 
         bool is_scene_layer_hovered(const std::string &title);
 
         const UiContext &get_context() const;
+        UiContext &get_mutable_context();
 
     private:
+        bool importing_{false};
+        std::string import_error_;
         void shutdown();
         void draw_menu_bar(float fps);
         // https://www.fluentcpp.com/2017/09/22/make-pimpl-using-unique_ptr/

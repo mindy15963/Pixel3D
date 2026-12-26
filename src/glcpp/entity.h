@@ -26,9 +26,11 @@ namespace glcpp
         const AnimationComponent *get_pointer_animation_component() const;
         int get_model_id() const;
         int get_animation_id() const;
+        void set_animation_id(int id);
 
         void set_model(std::shared_ptr<Model> model, int id);
         void set_animation_component(std::shared_ptr<Animation> animation, int id);
+        void clear_animation_component();
 
         bool has_animation_component() const;
 

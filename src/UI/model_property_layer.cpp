@@ -25,6 +25,8 @@ namespace ui
             if (ImGui::CollapsingHeader("Model&Animation"))
             {
                 draw_model_list(context, resources, entity);
+                if (entity && entity->get_mutable_model())
+                    ImGui::Checkbox("Rigid parts for MP2MM", &entity->get_mutable_model()->rigid_parts());
                 ImGui::Separator();
             }
             if (ImGui::CollapsingHeader("Transform"))
@@ -43,6 +45,8 @@ namespace ui
             }
             if (auto pixelate_component = scene->get_component<PixelateStateComponent>(); pixelate_component)
             {
+                if (ImGui::CollapsingHeader("Skeleton"))
+                    ImGui::Checkbox("Show bone overlay", pixelate_component->get_mutable_pointer_show_bones());
                 draw_pixelate_properties(pixelate_component);
             }
         }
@@ -85,9 +89,9 @@ namespace ui
             {
                 if (i == 0)
                 {
-                    for (int idx = 0; idx < models.size(); idx++)
+                    for (size_t idx = 0; idx < models.size(); idx++)
                     {
-                        bool is_selected = (idx == model_idx);
+                        bool is_selected = (static_cast<int>(idx) == model_idx);
                         std::string name = std::to_string(idx) + ":" + models[idx]->get_name();
                         if (ImGui::Selectable(name.c_str(), is_selected))
                         {
@@ -95,16 +99,25 @@ namespace ui
                         }
                     }
                 }
-                else if (entity->has_bone())
+                else
                 {
-                    for (int idx = 0; idx < animations.size(); idx++)
+                    for (size_t idx = 0; idx < animations.size(); idx++)
                     {
                         std::string name = std::to_string(idx) + ":" + animations[idx]->get_name();
 
-                        bool is_selected = (idx == animation_idx);
+                        bool is_selected = (static_cast<int>(idx) == animation_idx);
                         if (ImGui::Selectable(name.c_str(), is_selected))
                         {
                             animation_idx = idx;
+                        }
+                        if (ImGui::BeginPopupContextItem(("animation_context_" + std::to_string(idx)).c_str()))
+                        {
+                            if (ImGui::MenuItem("Delete animation..."))
+                            {
+                                pending_delete_animation_idx_ = static_cast<int>(idx);
+                                ImGui::OpenPopup("Confirm animation deletion");
+                            }
+                            ImGui::EndPopup();
                         }
                     }
                 }
@@ -114,6 +127,30 @@ namespace ui
             ImGui::EndGroup();
         }
         ImGui::PopID();
+
+        if (pending_delete_animation_idx_ >= 0)
+        {
+            ImGui::OpenPopup("Confirm animation deletion");
+            if (ImGui::BeginPopupModal("Confirm animation deletion", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+            {
+                const std::string name = animations[static_cast<size_t>(pending_delete_animation_idx_)]->get_name();
+                ImGui::Text("Delete '%s' from the animation list?", name.c_str());
+                ImGui::Text("Models using this clip will be detached from it.");
+                if (ImGui::Button("Delete"))
+                {
+                    context.delete_animation_idx = pending_delete_animation_idx_;
+                    pending_delete_animation_idx_ = -1;
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::SameLine();
+                if (ImGui::Button("Cancel"))
+                {
+                    pending_delete_animation_idx_ = -1;
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndPopup();
+            }
+        }
     }
 
     void ModelPropertyLayer::draw_transform_slider(glcpp::TransformComponent &transform)
@@ -138,8 +175,16 @@ namespace ui
         ImGui::Text("Scale");
         ImGui::Text("x:");
         ImGui::SameLine();
-        ImGui::DragFloat("##scale", &r.x, 0.05f, 0.1f, 100.0f);
-        transform.set_scale({r.x, r.x, r.x});
+        ImGui::Text("x:");
+        ImGui::SameLine();
+        ImGui::DragFloat("##scale.x", &r.x, 0.05f, 0.01f, 100.0f);
+        ImGui::Text("y:");
+        ImGui::SameLine();
+        ImGui::DragFloat("##scale.y", &r.y, 0.05f, 0.01f, 100.0f);
+        ImGui::Text("z:");
+        ImGui::SameLine();
+        ImGui::DragFloat("##scale.z", &r.z, 0.05f, 0.01f, 100.0f);
+        transform.set_scale(r);
         ImGui::Separator();
 
         auto &translation = transform.get_translation();
@@ -182,6 +227,8 @@ namespace ui
             int factor = static_cast<int>(state->get_factor());
             ImGui::SliderInt("##mod", &factor, 1, 100);
             (*state->get_mutable_pointer_factor()) = factor;
+            ImGui::SliderInt("RGB levels/channel (0 = off)", state->get_mutable_pointer_color_levels(), 0, 32);
+            ImGui::Checkbox("Export view-space normal maps", state->get_mutable_pointer_export_normals());
             ImGui::Separator();
         }
     }

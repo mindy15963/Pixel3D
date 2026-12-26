@@ -11,6 +11,8 @@
 
 #include <set>
 #include <iterator>
+#include <algorithm>
+#include <unordered_map>
 
 #include "../utility.hpp"
 
@@ -22,7 +24,7 @@ namespace glcpp
         float time;
         float get_time(float factor = 1.0f)
         {
-            return (float)static_cast<uint32_t>(roundf(time * factor));
+            return time * factor;
         }
     };
 
@@ -32,7 +34,7 @@ namespace glcpp
         float time;
         float get_time(float factor = 1.0f)
         {
-            return (float)static_cast<uint32_t>(roundf(time * factor));
+            return time * factor;
         }
     };
 
@@ -42,7 +44,7 @@ namespace glcpp
         float time;
         float get_time(float factor = 1.0f)
         {
-            return (float)static_cast<uint32_t>(roundf(time * factor));
+            return time * factor;
         }
     };
 
@@ -96,37 +98,9 @@ namespace glcpp
             }
             time_list_.reserve(time_set.size());
 
-            for (auto time : time_set)
-            {
-                auto it_pose = time_positions_map_.find(time);
-                auto it_scale = time_scales_map_.find(time);
-                auto it_rotate = time_rotations_map_.find(time);
-                glm::vec3 v_scale = (it_scale != time_scales_map_.end()) ? scales_[it_scale->second].scale : glm::vec3(1.0f, 1.0f, 1.0f);
-                glm::vec3 v_pose = (it_pose != time_positions_map_.end()) ? positions_[it_pose->second].position : glm::vec3(0.0f, 0.0f, 0.0f);
-                glm::quat v_rotate = (it_rotate != time_rotations_map_.end()) ? rotations_[it_rotate->second].orientation : glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
-                glm::mat4 transformation = glm::translate(glm::mat4(1.0f), v_pose) * glm::toMat4(glm::normalize(v_rotate)) * glm::scale(glm::mat4(1.0f), v_scale);
-                transformation = inverse_binding_pose * transformation;
-
-                glm::vec3 scale;
-                glm::quat rotation;
-                glm::vec3 translation;
-                glm::vec3 skew;
-                glm::vec4 perspective;
-                glm::decompose(transformation, scale, rotation, translation, skew, perspective);
-                if (it_pose != time_positions_map_.end())
-                {
-                    positions_[it_pose->second].position = translation;
-                }
-                if (it_rotate != time_rotations_map_.end())
-                {
-                    rotations_[it_rotate->second].orientation = rotation;
-                }
-                if (it_scale != time_scales_map_.end())
-                {
-                    scales_[it_scale->second].scale = scale;
-                }
-                time_list_.push_back(time);
-            }
+            // Assimp channels contain local transforms. Preserve each track's
+            // own keys and compose them only when sampling the animation.
+            time_list_.assign(time_set.begin(), time_set.end());
         }
 
         void update(float animation_time, float factor)
@@ -150,43 +124,33 @@ namespace glcpp
 
         int get_position_index(float animation_time)
         {
-
-            for (int index = 0; index < num_positions_ - 1; ++index)
-            {
-                if (animation_time < positions_[index + 1].get_time(factor_))
-                {
-                    recently_used_position_idx_ = index;
-                    return index;
-                }
-            }
-            return -1;
+            auto it = std::upper_bound(positions_.begin(), positions_.end(), animation_time,
+                [this](float t, const KeyPosition &key) { return t < key.time * factor_; });
+            if (it == positions_.end()) return -1;
+            int index = std::max(0, static_cast<int>(it - positions_.begin()) - 1);
+            recently_used_position_idx_ = index;
+            return index;
         }
 
         int get_totation_index(float animation_time)
         {
-            for (int index = 0; index < num_rotations_ - 1; ++index)
-            {
-                if (animation_time < rotations_[index + 1].get_time(factor_))
-                {
-                    recently_used_rotation_idx_ = index;
-                    return index;
-                }
-            }
-            return -1;
+            auto it = std::upper_bound(rotations_.begin(), rotations_.end(), animation_time,
+                [this](float t, const KeyRotation &key) { return t < key.time * factor_; });
+            if (it == rotations_.end()) return -1;
+            int index = std::max(0, static_cast<int>(it - rotations_.begin()) - 1);
+            recently_used_rotation_idx_ = index;
+            return index;
         }
 
         int GetScaleIndex(float animation_time)
         {
 
-            for (int index = 0; index < num_scales_ - 1; ++index)
-            {
-                if (animation_time < scales_[index + 1].get_time(factor_))
-                {
-                    recently_used_scale_idx_ = index;
-                    return index;
-                }
-            }
-            return -1;
+            auto it = std::upper_bound(scales_.begin(), scales_.end(), animation_time,
+                [this](float t, const KeyScale &key) { return t < key.time * factor_; });
+            if (it == scales_.end()) return -1;
+            int index = std::max(0, static_cast<int>(it - scales_.begin()) - 1);
+            recently_used_scale_idx_ = index;
+            return index;
         }
 
         std::vector<float> &get_mutable_time_list()
@@ -283,16 +247,31 @@ namespace glcpp
         }
         void init_time_list()
         {
+            // Dense motion JSON normally has identical times on all tracks.
+            if (positions_.size() == rotations_.size() && positions_.size() == scales_.size())
+            {
+                bool same = true;
+                for (size_t i = 0; i < positions_.size(); ++i)
+                    if (positions_[i].time != rotations_[i].time || positions_[i].time != scales_[i].time)
+                    { same = false; break; }
+                if (same)
+                {
+                    time_list_.clear();
+                    time_list_.reserve(positions_.size());
+                    for (const auto &key : positions_)
+                        if (time_list_.empty() || time_list_.back() != key.time) time_list_.push_back(key.time);
+                    return;
+                }
+            }
             std::set<float> time_set;
+            std::transform(time_positions_map_.begin(), time_positions_map_.end(),
+                           std::inserter(time_set, time_set.begin()),
+                           [](const std::pair<float, int> &key_value) { return key_value.first; });
             std::transform(time_scales_map_.begin(), time_scales_map_.end(),
                            std::inserter(time_set, time_set.begin()),
                            [](const std::pair<float, int> &key_value)
                            { return key_value.first; });
             std::transform(time_rotations_map_.begin(), time_rotations_map_.end(),
-                           std::inserter(time_set, time_set.begin()),
-                           [](const std::pair<float, int> &key_value)
-                           { return key_value.first; });
-            std::transform(time_scales_map_.begin(), time_scales_map_.end(),
                            std::inserter(time_set, time_set.begin()),
                            [](const std::pair<float, int> &key_value)
                            { return key_value.first; });
@@ -356,7 +335,8 @@ namespace glcpp
             float scaleFactor = 0.0f;
             float midWayLength = animation_time - last_time_stamp;
             float framesDiff = next_time_stamp - last_time_stamp;
-            scaleFactor = midWayLength / framesDiff;
+            if (framesDiff > 0.0f)
+                scaleFactor = glm::clamp(midWayLength / framesDiff, 0.0f, 1.0f);
             return scaleFactor;
         }
 
@@ -364,18 +344,14 @@ namespace glcpp
         {
             if (1 == num_positions_)
                 return glm::translate(glm::mat4(1.0f), positions_[0].position);
+            if (num_positions_ == 0) return glm::mat4(1.0f);
 
             int p0Index = get_position_index(animation_time);
             if (p0Index == -1)
             {
-                return glm::mat4(1.0f);
+                return glm::translate(glm::mat4(1.0f), positions_.back().position);
             }
-            int p1Index = 0;
-            // for nested frame
-            auto it = time_positions_map_.find(positions_[p0Index].time);
-            it++;
-            if (it != time_positions_map_.end())
-                p1Index = it->second;
+            int p1Index = p0Index + 1;
             float scaleFactor = get_scale_factor(positions_[p0Index].get_time(factor_),
                                                  positions_[p1Index].get_time(factor_), animation_time);
             glm::vec3 finalPosition = glm::mix(positions_[p0Index].position, positions_[p1Index].position, scaleFactor);
@@ -385,6 +361,7 @@ namespace glcpp
 
         glm::mat4 interpolate_rotation(float animation_time)
         {
+            if (num_rotations_ == 0) return glm::mat4(1.0f);
             if (1 == num_rotations_)
             {
                 auto rotation = glm::normalize(rotations_[0].orientation);
@@ -394,7 +371,7 @@ namespace glcpp
             int p0Index = get_totation_index(animation_time);
             if (p0Index == -1)
             {
-                return glm::mat4(1.0f);
+                return glm::toMat4(glm::normalize(rotations_.back().orientation));
             }
             int p1Index = p0Index + 1;
             float scaleFactor = get_scale_factor(rotations_[p0Index].get_time(factor_),
@@ -406,13 +383,14 @@ namespace glcpp
 
         glm::mat4 interpolate_scaling(float animation_time)
         {
+            if (num_scales_ == 0) return glm::mat4(1.0f);
             if (1 == num_scales_)
                 return glm::scale(glm::mat4(1.0f), scales_[0].scale);
 
             int p0Index = GetScaleIndex(animation_time);
             if (p0Index == -1)
             {
-                return glm::mat4(1.0f);
+                return glm::scale(glm::mat4(1.0f), scales_.back().scale);
             }
             int p1Index = p0Index + 1;
             float scaleFactor = get_scale_factor(scales_[p0Index].get_time(factor_),
@@ -434,9 +412,9 @@ namespace glcpp
         float factor_ = 1.0f;
 
         // keyframe, position, rotation, scale
-        std::map<float, int> time_positions_map_;
-        std::map<float, int> time_rotations_map_;
-        std::map<float, int> time_scales_map_;
+        std::unordered_map<float, int> time_positions_map_;
+        std::unordered_map<float, int> time_rotations_map_;
+        std::unordered_map<float, int> time_scales_map_;
         std::vector<float> time_list_;
 
         uint32_t recently_used_position_idx_ = 0;

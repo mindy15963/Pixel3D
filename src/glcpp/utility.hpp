@@ -15,6 +15,16 @@
 
 namespace glcpp
 {
+    // Apply joint-local rotation before bind scale to avoid shear.
+    inline glm::mat4 ApplyLocalDelta(const glm::mat4 &bind, const glm::mat4 &delta)
+    {
+        glm::vec3 scale(glm::length(glm::vec3(bind[0])),
+                        glm::length(glm::vec3(bind[1])),
+                        glm::length(glm::vec3(bind[2])));
+        if (scale.x < 1e-8f || scale.y < 1e-8f || scale.z < 1e-8f)
+            return bind * delta;
+        return bind * glm::scale(glm::mat4(1.0f), 1.0f / scale) * delta * glm::scale(glm::mat4(1.0f), scale);
+    }
     inline glm::vec3 AiVecToGlmVec(const aiVector3D &vec)
     {
         return glm::vec3(vec.x, vec.y, vec.z);

@@ -6,6 +6,7 @@
 #include "anim/bone.hpp"
 #include "anim/animation.hpp"
 #include "utility.hpp"
+#include "hand_retarget.hpp"
 #include "shader.h"
 #include "component/animation_component.h"
 
@@ -27,6 +28,8 @@ namespace glcpp
         assert(entity && shader);
         AnimationComponent *animation = entity->get_mutable_pointer_animation_component();
         assert(animation);
+        if (!animation->get_mutable_animation() || !entity->get_mutable_model())
+            return;
 
         bool &is_stop = animation->get_mutable_is_stop();
         float &current_time = animation->get_mutable_current_time();
@@ -34,13 +37,17 @@ namespace glcpp
         const float fps = animation->get_mutable_fps();
         bool is_loop = animation->get_mutable_is_loop();
 
-        if (!is_stop)
+        // Empty or malformed clips can report no usable duration. Keep the
+        // bind pose visible instead of passing zero to fmod below.
+        if (duration == 0)
         {
-            if (dt <= 0)
-            {
-                current_time = 0.0f;
-            }
-            else
+            current_time = 0.0f;
+            is_stop = true;
+        }
+
+        if (!is_stop && duration > 0)
+        {
+            if (dt > 0)
             {
                 current_time += fps * dt;
             }
@@ -57,15 +64,13 @@ namespace glcpp
         current_time_ = current_time;
         factor_ = animation->get_ticks_per_second_factor();
         auto model = entity->get_mutable_model();
-        calculate_bone_transform(model, model->get_root_node(), animation->get_mutable_animation(), glm::mat4(1.0f));
-        shader->use();
-        for (int i = 0; i < MAX_BONE_NUM; ++i)
-        {
-            shader->set_mat4("finalBonesMatrices[" + std::to_string(i) + "]", final_bone_matrices_[i]);
-        }
+        model->set_rigid_pose(animation->get_mutable_animation()->uses_local_delta());
+        final_bone_matrices_.assign(model->get_bone_count(), glm::mat4(1.0f));
+        calculate_bone_transform(model, model->get_root_node(), animation->get_mutable_animation(), model->get_root_inverse());
+        model->set_bone_matrices(final_bone_matrices_);
     }
 
-    void Animator::calculate_bone_transform(const Model *model, const ModelNode *node, Animation *animation, const glm::mat4 &parentTransform)
+    void Animator::calculate_bone_transform(Model *model, const ModelNode *node, Animation *animation, const glm::mat4 &parentTransform)
     {
         const std::string &node_name = node->name;
         // 모델의 바인딩포즈 렌더링
@@ -75,15 +80,27 @@ namespace glcpp
         auto bone = animation->find_bone(node_name);
         if (bone != nullptr)
         {
-            global_transformation *= bone->get_local_transform(current_time_, factor_);
+            if (animation->get_type() == AnimationType::Assimp)
+                global_transformation = parentTransform * bone->get_local_transform(current_time_, factor_);
+            else if (animation->uses_local_delta())
+            {
+                glm::mat4 delta = bone->get_local_transform(current_time_, factor_);
+                if (model->is_auto_rigged()) delta = LimitAutoRigWristDelta(node_name, delta);
+                global_transformation = parentTransform * node->initial_transformation * delta;
+            }
+            else
+                global_transformation = parentTransform * ApplyLocalDelta(node->initial_transformation, bone->get_local_transform(current_time_, factor_));
         }
         // FK
+        model->set_node_transform(node_name, global_transformation);
 
-        auto bone_info = model->get_pointer_bone_info(node_name);
-        if (bone_info && bone_info->id < MAX_BONE_NUM)
+        auto offsets = model->get_bone_offsets(node_name);
+        if (offsets)
         {
             // 역바인딩변환 행렬과 변환행렬을 곱해줌 (본공간 => 로컬공간)
-            final_bone_matrices_[bone_info->get_id()] = global_transformation * bone_info->get_offset();
+            for (const auto &bone_info : *offsets)
+                if (bone_info.id >= 0 && static_cast<size_t>(bone_info.id) < final_bone_matrices_.size())
+                    final_bone_matrices_[bone_info.id] = global_transformation * bone_info.offset;
         }
 
         for (size_t i = 0; i < node->childrens.size(); i++)

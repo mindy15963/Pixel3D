@@ -55,6 +55,7 @@ namespace glcpp
         {
             return type;
         }
+        bool uses_local_delta() const { return local_delta_; }
         virtual void reload()
         {
 #ifndef NDEBUG
@@ -64,7 +65,7 @@ namespace glcpp
         void get_ai_animation(aiAnimation *ai_anim, const aiNode *ai_root_node)
         {
             std::filesystem::path p = std::filesystem::u8path(path_.c_str());
-            std::string anim_name = p.filename().string();
+            std::string anim_name = p.filename().u8string();
             ai_anim->mName = aiString(anim_name);
             ai_anim->mDuration = static_cast<double>(duration_);
             ai_anim->mTicksPerSecond = static_cast<double>(ticks_per_second_);
@@ -87,7 +88,6 @@ namespace glcpp
             ai_anim->mChannels = new aiNodeAnim *[idx];
             for (int i = 0; i < idx; i++)
             {
-                ai_anim->mChannels[i] = new aiNodeAnim();
                 ai_anim->mChannels[i] = tmp_anim[i];
             }
             delete[] tmp_anim;
@@ -95,10 +95,11 @@ namespace glcpp
 
     protected:
         float duration_{0.0f};
-        int ticks_per_second_{0};
+        float ticks_per_second_{0.0f};
         std::string name_{};
         std::map<std::string, std::unique_ptr<Bone>> name_bone_map_{};
         AnimationType type{};
+        bool local_delta_ = false;
         std::string path_{};
     };
 

@@ -1,24 +1,22 @@
 #version 330 core
-layout (location = 0) in vec3 aPos;
-layout (location = 1) in vec3 aNormal;
-layout (location = 2) in vec2 aTexCoords;
-layout (location = 3) in vec3 tangent;
-layout (location = 4) in vec3 bitangent;
-layout (location = 5) in ivec4 boneIds; // because MAX_BONE_INFLUENCE == 4
-layout (location = 6) in vec4 weights;
-
-
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec2 aTexCoords;
+layout(location=7) in vec4 aColor;
 uniform mat4 model;
 uniform mat4 view;
 uniform mat4 projection;
-
-const int MAX_BONES = 128;
-const int MAX_BONE_INFLUENCE = 4;
-
 out vec2 TexCoords;
-
+out vec4 VertexColor;
+out vec3 ViewNormal;
+out vec3 ViewPosition;
 void main()
 {
-    TexCoords = aTexCoords;    
-    gl_Position = projection * view * model * vec4(aPos, 1.0);
+    mat4 mv = view * model;
+    vec4 pos = mv * vec4(aPos, 1.0);
+    ViewPosition = pos.xyz;
+    ViewNormal = transpose(inverse(mat3(mv))) * aNormal;
+    TexCoords = aTexCoords;
+    VertexColor = aColor;
+    gl_Position = projection * pos;
 }

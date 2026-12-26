@@ -5,6 +5,9 @@
 #include "glcpp/framebuffer.h"
 #include "glcpp/shader.h"
 #include "glcpp/entity.h"
+#include "glcpp/exporter.h"
+#include "glcpp/animator.h"
+#include "glcpp/component/animation_component.h"
 
 PixelateFramebuffer::PixelateFramebuffer(uint32_t width, uint32_t height, uint32_t factor)
     : width_(width), height_(height), factor_(factor)
@@ -23,9 +26,11 @@ PixelateFramebuffer::~PixelateFramebuffer()
 // model capture to RGB for blend
 //(https://community.khronos.org/t/alpha-blending-issues-when-drawing-frame-buffer-into-default-buffer/73958)
 //(https://stackoverflow.com/questions/2171085/opengl-blending-with-previous-contents-of-framebuffer/4076268)
-void PixelateFramebuffer::pre_draw(std::shared_ptr<glcpp::Entity> &entity, glcpp::Shader &shader, glm::mat4 &view, glm::mat4 &projection)
+void PixelateFramebuffer::pre_draw(std::vector<std::shared_ptr<glcpp::Entity>> &entities, glcpp::Animator &animator,
+                                   glcpp::Shader &model_shader, glcpp::Shader &animation_shader,
+                                   glm::mat4 &view, glm::mat4 &projection, float delta_time)
 {
-    capture_rgba(entity, shader, view, projection);
+    capture_rgba(entities, animator, model_shader, animation_shader, view, projection, delta_time);
     if (is_outline_)
     {
         capture_outline();
@@ -44,17 +49,17 @@ void PixelateFramebuffer::draw()
     }
 }
 
-void PixelateFramebuffer::to_png(const char *save_path)
+bool PixelateFramebuffer::to_png(const char *save_path)
 {
-    if (is_outline_)
-    {
-    }
-    else
-    {
-    }
+    if (!save_path || !*save_path)
+        return false;
+    glcpp::Exporter exporter;
+    return exporter.to_png(is_outline_ ? outline_framebuffer_.get() : pixelate_framebuffer_.get(), save_path);
 }
 
-void PixelateFramebuffer::capture_rgba(std::shared_ptr<glcpp::Entity> &entity, glcpp::Shader &shader, glm::mat4 &view, glm::mat4 &projection)
+void PixelateFramebuffer::capture_rgba(std::vector<std::shared_ptr<glcpp::Entity>> &entities, glcpp::Animator &animator,
+                                       glcpp::Shader &model_shader, glcpp::Shader &animation_shader,
+                                       glm::mat4 &view, glm::mat4 &projection, float delta_time)
 {
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_BLEND);
@@ -62,7 +67,23 @@ void PixelateFramebuffer::capture_rgba(std::shared_ptr<glcpp::Entity> &entity, g
     pixelate_framebuffer_->bind_with_depth({0.0f, 0.0f, 0.0f, 0.0f});
 
     glViewport(0, 0, pixelate_framebuffer_->get_width(), pixelate_framebuffer_->get_height());
-    entity->draw(shader, view, projection);
+    for (const auto &entity : entities)
+    {
+        if (!entity || !entity->get_mutable_model())
+            continue;
+        if (entity->has_bone() && entity->has_animation_component())
+        {
+            animator.update_animation(delta_time, entity.get(), &animation_shader);
+            entity->draw(animation_shader, view, projection);
+        }
+        else
+        {
+            // A skinned mesh still needs its bind-pose bone matrices even
+            // without a clip. Restore them for each entity sharing the model.
+            entity->get_mutable_model()->use_bind_pose();
+            entity->draw(animation_shader, view, projection);
+        }
+    }
     pixelate_framebuffer_->unbind();
     glDisable(GL_DEPTH_TEST);
 }

@@ -1,3 +1,6 @@
 mp2mm/** linguist-documentation
 
 external/** linguist-documentation
+
+# Disable Git filters including LFS.
+* -filter

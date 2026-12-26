@@ -81,6 +81,18 @@ int SharedResources::get_animations_size() const
     return animations_.size();
 }
 
+void SharedResources::remove_animation(int idx)
+{
+    if (idx >= 0 && static_cast<size_t>(idx) < animations_.size())
+        animations_.erase(animations_.begin() + idx);
+}
+
+int SharedResources::add_animation(std::shared_ptr<glcpp::Animation> animation)
+{
+    animations_.push_back(std::move(animation));
+    return static_cast<int>(animations_.size()) - 1;
+}
+
 std::pair<bool, bool> SharedResources::add_model_or_animation_by_path(const char *path)
 {
     bool is_imported_model = false;

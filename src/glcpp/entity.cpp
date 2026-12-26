@@ -45,6 +45,11 @@ namespace glcpp
         return animation_id_;
     }
 
+    void Entity::set_animation_id(int id)
+    {
+        animation_id_ = id;
+    }
+
     void Entity::set_model(std::shared_ptr<Model> model, int id)
     {
 #ifndef NDEBUG
@@ -65,6 +70,12 @@ namespace glcpp
             animation_component_ = std::make_unique<AnimationComponent>(std::move(animation));
         }
         animation_id_ = id;
+    }
+
+    void Entity::clear_animation_component()
+    {
+        animation_component_.reset();
+        animation_id_ = -1;
     }
 
     bool Entity::has_animation_component() const

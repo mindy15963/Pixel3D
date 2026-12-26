@@ -1,4 +1,4 @@
-#include "pixel3D.h"
+#include "pixel3d.h"
 
 #include <stb/stb_image.h>
 #include "glcpp/camera.h"
@@ -11,8 +11,36 @@
 #include "glcpp/entity.h"
 #include "glcpp/component/animation_component.h"
 #include "glcpp/exporter.h"
+#include "glcpp/anim/json_animation.hpp"
+#include <chrono>
+#include <fstream>
+#include <iterator>
+#include <thread>
+#include <algorithm>
+#include <cctype>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
+
+// Copy the generated rig before starting an asynchronous JSON import.
+static std::shared_ptr<glcpp::AutoRig> CopyAutoRig(glcpp::Entity *entity)
+{
+    auto *model = entity ? entity->get_mutable_model() : nullptr;
+    return model && model->is_auto_rigged() ? std::make_shared<glcpp::AutoRig>(model->get_auto_rig()) : nullptr;
+}
+
+static std::shared_ptr<glcpp::Animation> LoadJsonWithHands(const std::string &path,
+                                                            const std::shared_ptr<glcpp::AutoRig> &rig)
+{
+    auto animation = std::make_shared<glcpp::JsonAnimation>(path.c_str());
+    if (rig) animation->retarget_auto_rig_hands(*rig);
+    return animation;
+}
 
 #ifndef NDEBUG
 
@@ -28,6 +56,12 @@ Pixel3D::Pixel3D()
 
 Pixel3D::~Pixel3D()
 {
+    if (live_enabled_)
+    {
+        std::error_code ec;
+        fs::create_directories(fs::current_path() / ".pixel3d-live", ec);
+        std::ofstream(fs::current_path() / ".pixel3d-live" / "stop").put('1');
+    }
     scenes_.clear();
     ui_.reset();
 }
@@ -74,11 +108,14 @@ void Pixel3D::init_scene(uint32_t width, uint32_t height)
 }
 void Pixel3D::loop()
 {
-    glfwSwapInterval(0);
+    // Let the display clock pace rendering so an empty scene does not spin
+    // the UI thread at hundreds or thousands of frames per second.
+    glfwSwapInterval(1);
     start_time_ = static_cast<float>(glfwGetTime());
 
     while (!window_->should_close())
     {
+        const auto frame_start = std::chrono::steady_clock::now();
         update();
 
         pre_draw();
@@ -101,6 +138,11 @@ void Pixel3D::loop()
         }
 
         post_draw();
+        constexpr auto frame_budget = std::chrono::microseconds(16667);
+        const auto frame_deadline = frame_start + frame_budget;
+        const auto now = std::chrono::steady_clock::now();
+        if (now < frame_deadline)
+            std::this_thread::sleep_until(frame_deadline);
     }
 }
 void Pixel3D::update()
@@ -122,7 +164,7 @@ void Pixel3D::update_window()
 }
 void Pixel3D::update_time()
 {
-    auto &ui_context = ui_->get_context();
+    auto &ui_context = ui_->get_mutable_context();
     auto &time_context = ui_context.timeline_context;
     float current_time = static_cast<float>(glfwGetTime());
     frames_++;
@@ -132,19 +174,15 @@ void Pixel3D::update_time()
         frames_ = 0;
         start_time_ = current_time;
     }
-    delta_frame_ = current_time - last_frame_;
+    delta_frame_ = std::clamp(current_time - last_frame_, 0.0f, 0.1f);
     last_frame_ = current_time;
     for (auto &scene : scenes_)
     {
-        if (ui_context.timeline_context.is_clicked_play_all)
-        {
-            scene->set_delta_time(-delta_frame_);
-        }
-        else
-        {
-            scene->set_delta_time(delta_frame_);
-        }
+        scene->set_delta_time(delta_frame_);
     }
+    if (time_context.is_clicked_play_all)
+        if (auto *scene = dynamic_cast<MainScene *>(scenes_[current_scene_idx_].get()))
+            scene->play_all_animations();
     auto entity = scenes_[current_scene_idx_]->get_mutable_selected_entity();
     if (entity->has_animation_component())
     {
@@ -167,20 +205,66 @@ void Pixel3D::update_resources()
     glcpp::Exporter exporter;
     auto &shared_resources = scenes_[current_scene_idx_]->get_mutable_ref_shared_resources();
     auto entity = scenes_[current_scene_idx_]->get_mutable_selected_entity();
-    auto &ui_context = ui_->get_context();
+    auto &ui_context = ui_->get_mutable_context();
     auto &menu_context = ui_context.menu_context;
     auto &time_context = ui_context.timeline_context;
     auto &properties_context = ui_context.properties_context;
+    if (pending_json_.valid() && pending_json_.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+    {
+        try
+        {
+            auto animation = pending_json_.get();
+            if (animation && !animation->get_name_bone_map().empty())
+            {
+                int id = shared_resources->add_animation(animation);
+                const bool target_matches = !pending_live_play_ ||
+                    (current_scene_idx_ == pending_live_scene_ && entity == pending_live_entity_);
+                if (entity && entity->get_mutable_model() && target_matches)
+                {
+                    entity->set_animation_component(animation, id);
+                    if (pending_live_play_)
+                    {
+                        entity->get_mutable_pointer_animation_component()->play();
+                    }
+                }
+            }
+            else ui_->set_import_error("Animation JSON has no valid bone keys.");
+        }
+        catch (...) { ui_->set_import_error("Animation JSON could not be loaded."); }
+        pending_live_play_ = false;
+        pending_live_entity_ = nullptr;
+    }
+    ui_->set_importing(pending_json_.valid());
     if (menu_context.clicked_import_model)
     {
+        auto extension = fs::u8path(menu_context.path).extension().u8string();
+        std::transform(extension.begin(), extension.end(), extension.begin(),
+                       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (extension == ".json")
+        {
+            if (!pending_json_.valid())
+            {
+                auto path = menu_context.path;
+                auto rig = CopyAutoRig(entity);
+                pending_json_ = std::async(std::launch::async, [path, rig]() {
+                    return LoadJsonWithHands(path, rig);
+                });
+                ui_->set_importing(true);
+            }
+            return;
+        }
         std::pair<bool, bool> result = shared_resources->add_model_or_animation_by_path(menu_context.path.c_str());
+        if (!result.first && !result.second)
+            ui_->set_import_error("Import failed. Check the file format and path.");
         if (result.first)
         {
 #ifndef NDEBUG
             std::cout << "import model\n";
 #endif
             auto model = shared_resources->back_mutable_model();
-            entity->set_model(model, shared_resources->get_models_size() - 1);
+            auto *main_scene = dynamic_cast<MainScene *>(scenes_[current_scene_idx_].get());
+            if (main_scene)
+                entity = main_scene->add_model_entity(model, shared_resources->get_models_size() - 1);
             exporter.to_json(model.get(), "model.json");
         }
 
@@ -190,24 +274,30 @@ void Pixel3D::update_resources()
             std::cout << "import animation\n";
 #endif
             auto animation = shared_resources->back_mutable_animation();
-            entity->set_animation_component(animation, shared_resources_->get_animations_size() - 1);
+            if (entity)
+                entity->set_animation_component(animation, shared_resources_->get_animations_size() - 1);
         }
     }
     else
     {
-        int current_animation_idx = entity->get_animation_id();
-        int animation_idx[2] = {properties_context.animation_idx, time_context.animation_idx};
-        for (int i = 0; i < 2; i++)
+        if (properties_context.delete_animation_idx >= 0)
         {
-            if (animation_idx[i] >= 0 && animation_idx[i] != current_animation_idx)
-            {
+            const int delete_idx = properties_context.delete_animation_idx;
+            if (auto *main_scene = dynamic_cast<MainScene *>(scenes_[current_scene_idx_].get()))
+                main_scene->remove_animation_resource(delete_idx);
+            shared_resources->remove_animation(delete_idx);
+            properties_context.delete_animation_idx = -1;
+            properties_context.animation_idx = entity->get_animation_id();
+        }
+        int current_animation_idx = entity->get_animation_id();
+        int animation_idx = properties_context.animation_idx;
+        if (animation_idx >= 0 && animation_idx != current_animation_idx && animation_idx < shared_resources->get_animations_size())
+        {
 #ifndef NDEBUG
-                std::cout << "animation id: " << animation_idx[i] << " <-> " << entity->get_model_id() << std::endl;
+            std::cout << "animation id: " << animation_idx << " <-> " << entity->get_model_id() << std::endl;
 #endif
-                auto animation = shared_resources->get_mutable_animation(animation_idx[i]);
-                entity->set_animation_component(animation, animation_idx[i]);
-                break;
-            }
+            auto animation = shared_resources->get_mutable_animation(animation_idx);
+            entity->set_animation_component(animation, animation_idx);
         }
         if (properties_context.model_idx >= 0 && properties_context.model_idx != entity->get_model_id())
         {
@@ -221,15 +311,154 @@ void Pixel3D::update_resources()
     }
     if (menu_context.clicked_export_animation)
     {
+        menu_context.clicked_export_animation = false;
+        if (!menu_context.export_path.empty() && entity->has_animation_component())
+        {
+            exporter.to_json(entity->get_mutable_pointer_animation_component()->get_mutable_animation(), menu_context.export_path.c_str());
+        }
+        menu_context.export_path.clear();
+    }
+    if (menu_context.clicked_export_fbx)
+    {
+        menu_context.clicked_export_fbx = false;
+        if (!menu_context.export_path.empty() && entity->has_animation_component() && entity->get_mutable_model())
+        {
+            const bool exported = exporter.to_fbx(entity->get_mutable_model(), entity->get_mutable_pointer_animation_component()->get_mutable_animation(), menu_context.export_path.c_str());
+            if (!exported)
+                ui_->set_import_error("FBX animation export failed.");
+        }
+        menu_context.export_path.clear();
+    }
+    if (menu_context.clicked_export_sprites)
+    {
+        menu_context.clicked_export_sprites = false;
+        auto *scene = dynamic_cast<MainScene *>(scenes_[current_scene_idx_].get());
+        if (scene)
+            if (!scene->export_sprite_sequence(menu_context.export_path,
+                                               time_context.sprite_start_frame,
+                                               time_context.sprite_end_frame,
+                                               menu_context.sprites_zip,
+                                               time_context.sprite_width, time_context.sprite_height))
+            {
+#ifdef _WIN32
+                MessageBoxW(nullptr, L"시퀀스 저장에 실패했습니다. 애니메이션과 저장 위치를 확인하세요.",
+                            L"Pixel3D", MB_OK | MB_ICONERROR);
+#endif
+            }
+        menu_context.export_path.clear();
     }
 }
 void Pixel3D::process_buttons()
 {
-    auto &time_context = ui_->get_context().timeline_context;
-    if (time_context.is_clicked_mp2mm)
+    auto &time_context = ui_->get_mutable_context().timeline_context;
+    if (time_context.is_clicked_live)
     {
-        mp2mm_.open();
+        time_context.is_clicked_live = false;
+        if (live_enabled_)
+        {
+            std::error_code ec;
+            fs::create_directories(fs::current_path() / ".pixel3d-live", ec);
+            std::ofstream(fs::current_path() / ".pixel3d-live" / "stop").put('1');
+            // Keep listening until the worker has finalized any active recording.
+            live_stopping_ = true;
+        }
+        else if (!mp2mm_.is_running())
+        {
+            auto *entity = scenes_[current_scene_idx_]->get_mutable_selected_entity();
+            if (entity && entity->get_mutable_model() && entity->has_bone())
+            {
+                std::error_code ec;
+                auto dir = fs::current_path() / ".pixel3d-live";
+                fs::create_directories(dir, ec);
+                fs::remove(dir / "stop", ec);
+                // Old versions left a single-frame preview JSON behind.
+                fs::remove(dir / "pose.json", ec);
+                fs::remove(dir / "pose.frame", ec);
+                fs::remove(dir / "pose.frame.tmp", ec);
+                fs::remove(dir / "recording.ready", ec);
+                glcpp::Exporter exporter;
+                exporter.to_json(entity->get_mutable_model(), "model.json");
+                if (mp2mm_.open(true))
+                {
+                    live_enabled_ = true;
+                    live_scene_ = current_scene_idx_;
+                    live_entity_ = entity;
+                    live_stamp_ = {};
+                }
+            }
+        }
     }
+    update_live();
+    time_context.live_active = live_enabled_;
+    time_context.live_stopping = live_stopping_;
+    time_context.capture_busy = mp2mm_.is_running();
+    if (time_context.is_clicked_mp2mm && !mp2mm_.is_running() && !live_enabled_)
+    {
+        auto *entity = scenes_[current_scene_idx_]->get_mutable_selected_entity();
+        if (entity && entity->get_mutable_model() && entity->has_bone())
+        {
+            glcpp::Exporter exporter;
+            exporter.to_json(entity->get_mutable_model(), "model.json");
+            mp2mm_.open();
+        }
+    }
+}
+void Pixel3D::update_live()
+{
+    if (!live_enabled_) return;
+    auto stop_live = [this]() {
+        std::error_code ec;
+        std::ofstream(fs::current_path() / ".pixel3d-live" / "stop").put('1');
+        live_enabled_ = false;
+        live_stopping_ = false;
+    };
+    if (current_scene_idx_ != live_scene_ ||
+        scenes_[current_scene_idx_]->get_mutable_selected_entity() != live_entity_)
+    { stop_live(); return; }
+    static auto next_poll = std::chrono::steady_clock::now();
+    const auto now = std::chrono::steady_clock::now();
+    if (now < next_poll) return;
+    next_poll = now + std::chrono::milliseconds(50);
+    auto directory = fs::current_path() / ".pixel3d-live";
+    std::error_code ec;
+    // The marker contains the selected output path, never animation data.
+    auto marker = directory / "recording.ready";
+    if (fs::exists(marker, ec))
+    {
+        if (pending_json_.valid()) return;
+        std::ifstream input(marker, std::ios::binary);
+        const std::string path((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+        input.close();
+        if (path.empty() || !fs::is_regular_file(fs::u8path(path), ec))
+        {
+            ui_->set_import_error("The recorded animation file could not be found.");
+            fs::remove(marker, ec);
+            return;
+        }
+        pending_live_play_ = true;
+        pending_live_scene_ = live_scene_;
+        pending_live_entity_ = live_entity_;
+        auto rig = CopyAutoRig(scenes_[current_scene_idx_]->get_mutable_selected_entity());
+        pending_json_ = std::async(std::launch::async, [path, rig]() {
+            return LoadJsonWithHands(path, rig);
+        });
+        fs::remove(marker, ec);
+        stop_live();
+        return;
+    }
+    if (!mp2mm_.is_running()) { live_enabled_ = false; live_stopping_ = false; return; }
+    if (live_stopping_) return;
+    auto path = directory / "pose.frame";
+    ec.clear();
+    auto stamp = fs::last_write_time(path, ec);
+    if (ec || stamp == live_stamp_) return;
+    auto utf8 = path.u8string();
+    auto animation = std::make_shared<glcpp::JsonAnimation>(reinterpret_cast<const char *>(utf8.c_str()));
+    if (animation->get_name_bone_map().empty()) return;
+    auto *entity = scenes_[current_scene_idx_]->get_mutable_selected_entity();
+    entity->set_animation_component(animation, -1);
+    entity->get_mutable_pointer_animation_component()->stop();
+    live_stamp_ = stamp;
 }
 void Pixel3D::pre_draw()
 {
@@ -303,7 +532,7 @@ void Pixel3D::mouse_btn_callback(GLFWwindow *window, int button, int action, int
         app->prev_mouse_.y = app->cur_mouse_.y;
         app->is_pressed_ = true;
     }
-    else
+    else if (button == GLFW_MOUSE_BUTTON_LEFT && action == GLFW_RELEASE)
     {
         app->is_pressed_ = false;
     }
@@ -313,7 +542,7 @@ void Pixel3D::mouse_btn_callback(GLFWwindow *window, int button, int action, int
         app->prev_mouse_.y = app->cur_mouse_.y;
         app->is_pressed_scroll_ = true;
     }
-    else
+    else if (button == GLFW_MOUSE_BUTTON_MIDDLE && action == GLFW_RELEASE)
     {
         app->is_pressed_scroll_ = false;
     }

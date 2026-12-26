@@ -9,10 +9,10 @@
 	url = https://github.com/open-source-parsers/jsoncpp.git
 [submodule "external/assimp"]
 	path = external/assimp
-	url = https://github.com/Nor-s/assimp.git
+	url = https://github.com/mindy15963/assimp.git
 [submodule "mediapipe-to-mixamo"]
 	path = mediapipe-to-mixamo
-	url = https://github.com/Nor-s/mediapipe-to-mixamo.git
+	url = https://github.com/mindy15963/mediapipe-to-mixamo.git
 [submodule "external/ImFileDialog"]
 	path = external/ImFileDialog
 	url = https://github.com/dfranx/ImFileDialog.git

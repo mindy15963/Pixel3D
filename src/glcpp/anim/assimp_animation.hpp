@@ -61,7 +61,7 @@ namespace glcpp
 
             path_ = std::string(path);
             fs::path anim_path = fs::u8path(path_);
-            name_ = anim_path.filename().string();
+            name_ = anim_path.filename().u8string();
             duration_ = animation->mDuration;
             ticks_per_second_ = animation->mTicksPerSecond;
             process_bones(animation, scene->mRootNode);

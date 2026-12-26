@@ -16,6 +16,7 @@ namespace ui
     {
         int model_idx{-1};
         int animation_idx{-1};
+        int delete_animation_idx{-1};
     };
     class ModelPropertyLayer
     {
@@ -29,6 +30,7 @@ namespace ui
         void draw_transform_slider(glcpp::TransformComponent &transform);
         void draw_transform_reset_button(glcpp::TransformComponent &transform);
         void draw_pixelate_properties(PixelateStateComponent* state);
+        int pending_delete_animation_idx_{-1};
     };
 }
 

@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 #include <filesystem>
+#include <future>
+namespace glcpp { class Animation; }
 #include "glcpp/application.hpp"
 #include "mp2mm.h"
 
@@ -72,6 +74,16 @@ private:
     std::shared_ptr<SharedResources> shared_resources_;
 
     Mp2mm mp2mm_;
+    bool pending_live_play_{false};
+    uint32_t pending_live_scene_{0};
+    const void *pending_live_entity_{nullptr};
+    bool live_enabled_{false};
+    bool live_stopping_{false};
+    uint32_t live_scene_{0};
+    const void *live_entity_{nullptr};
+    std::filesystem::file_time_type live_stamp_{};
+    void update_live();
+    std::future<std::shared_ptr<glcpp::Animation>> pending_json_;
 };
 
 #endif

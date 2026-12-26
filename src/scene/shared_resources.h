@@ -38,6 +38,8 @@ public:
 
     int get_models_size() const;
     int get_animations_size() const;
+    void remove_animation(int idx);
+    int add_animation(std::shared_ptr<glcpp::Animation> animation);
     std::pair<bool, bool> add_model_or_animation_by_path(const char *path);
     void add_shader(const std::string &name, const char *vs_path, const char *fs_path);
 

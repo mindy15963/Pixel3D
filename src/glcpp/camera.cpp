@@ -26,8 +26,10 @@ namespace glcpp
     {
 
         glm::mat4 mat = glm::lookAt(position_, position_ + front_, up_);
+        mat = glm::translate(mat, orbit_pivot_);
         mat = glm::rotate(mat, x_angle_, glm::vec3(1.0f, 0.0f, 0.0f));
-        return glm::rotate(mat, y_angle_, glm::vec3(0.0f, 1.0f, 0.0f));
+        mat = glm::rotate(mat, y_angle_, glm::vec3(0.0f, 1.0f, 0.0f));
+        return glm::translate(mat, -orbit_pivot_);
     }
 
     glm::vec3 Camera::get_current_pos() {
@@ -65,8 +67,9 @@ namespace glcpp
     void Camera::process_mouse_scroll_press(float yoffset, float xoffset, float deltaTime)
     {
         float velocity = movement_sensitivity_ * deltaTime * 0.5f;
-        position_ += up_ * velocity * yoffset;
-        position_ -= right_ * velocity * xoffset;
+        const glm::vec3 pan = up_ * velocity * yoffset - right_ * velocity * xoffset;
+        position_ += pan;
+        orbit_pivot_ += pan;
     }
 
     void Camera::update_camera_vectors()

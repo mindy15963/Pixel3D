@@ -2,6 +2,7 @@
 #define PIXELATE_FRAMEBUFFER_H
 
 #include <memory>
+#include <vector>
 #include <glm/gtc/matrix_transform.hpp>
 #include "glcpp/shader.h"
 #include "glcpp/component/component.hpp"
@@ -11,6 +12,7 @@ namespace glcpp
     class Framebuffer;
     class Model;
     class Entity;
+    class Animator;
 }
 
 class PixelateStateComponent : public glcpp::ComponentBase<PixelateStateComponent>
@@ -40,11 +42,20 @@ public:
     {
         return outline_color_;
     }
+    int get_color_levels() const { return color_levels_; }
+    int *get_mutable_pointer_color_levels() { return &color_levels_; }
+    bool get_export_normals() const { return export_normals_; }
+    bool *get_mutable_pointer_export_normals() { return &export_normals_; }
+    bool get_show_bones() const { return show_bones_; }
+    bool *get_mutable_pointer_show_bones() { return &show_bones_; }
 
 private:
     bool is_outline_{true};
     uint32_t factor_{1u};
     glm::vec3 outline_color_{0.0f, 0.0f, 0.0f};
+    bool show_bones_{false};
+    int color_levels_{0};
+    bool export_normals_{false};
 };
 
 class PixelateFramebuffer
@@ -52,9 +63,16 @@ class PixelateFramebuffer
 public:
     PixelateFramebuffer(uint32_t width, uint32_t height, uint32_t factor);
     ~PixelateFramebuffer();
-    void pre_draw(std::shared_ptr<glcpp::Entity> &entity, glcpp::Shader &shader, glm::mat4 &view, glm::mat4 &projection);
+    void pre_draw(std::vector<std::shared_ptr<glcpp::Entity>> &entities, glcpp::Animator &animator,
+                  glcpp::Shader &model_shader, glcpp::Shader &animation_shader,
+                  glm::mat4 &view, glm::mat4 &projection, float delta_time);
+    void capture_normals(std::vector<std::shared_ptr<glcpp::Entity>> &entities, glcpp::Animator &animator,
+                         glcpp::Shader &shader, glm::mat4 &view, glm::mat4 &projection)
+    { capture_rgba(entities, animator, shader, shader, view, projection, 0.0f); }
     void draw();
-    void to_png(const char *save_path);
+    bool to_png(const char *save_path);
+    glcpp::Framebuffer *get_export_framebuffer() const
+    { return is_outline_ ? outline_framebuffer_.get() : pixelate_framebuffer_.get(); }
     void set_pixelate_shader(std::shared_ptr<glcpp::Shader> shader);
     void set_outline_shader(std::shared_ptr<glcpp::Shader> shader);
     void set_outline_flag(bool flag);
@@ -73,7 +91,9 @@ public:
     glm::vec3 &get_outline_color();
 
 private:
-    void capture_rgba(std::shared_ptr<glcpp::Entity> &entity, glcpp::Shader &shader, glm::mat4 &view, glm::mat4 &projection);
+    void capture_rgba(std::vector<std::shared_ptr<glcpp::Entity>> &entities, glcpp::Animator &animator,
+                      glcpp::Shader &model_shader, glcpp::Shader &animation_shader,
+                      glm::mat4 &view, glm::mat4 &projection, float delta_time);
     void capture_outline();
 
 private:

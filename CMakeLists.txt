@@ -9,10 +9,13 @@ if(APPLE)
 endif()
 
 project(
-  n-glcpp
+  Pixel3D
   LANGUAGES CXX
   VERSION 0.0.5)
 set(CMAKE_CXX_STANDARD 17)
+if(NOT CMAKE_CONFIGURATION_TYPES AND NOT CMAKE_BUILD_TYPE)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
 if (UNIX AND NOT APPLE)
     set(CMAKE_MAKE_PROGRAM /usr/bin/ninja CACHE FILEPATH "")
 endif()
@@ -45,14 +48,25 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/lib)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 file(COPY resources DESTINATION ${CMAKE_BINARY_DIR}/bin)
-if (APPLE)
-  execute_process(COMMAND sh "install_mp2mm.sh"
-    WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR})
-else()
-  execute_process(COMMAND cmd /C install_mp2mm.bat
-    WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR})
+
+# Packaging the Python companion is optional. Keep native editor configuration
+# independent from a local Conda/PyInstaller installation.
+option(BUILD_MP2MM_PACKAGE "Build and bundle the MediaPipe companion app" OFF)
+if(BUILD_MP2MM_PACKAGE)
+  if(APPLE)
+    execute_process(COMMAND sh "install_mp2mm.sh"
+      WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}
+      COMMAND_ERROR_IS_FATAL ANY)
+  else()
+    execute_process(COMMAND cmd /C install_mp2mm.bat
+      WORKING_DIRECTORY ${CMAKE_CURRENT_LIST_DIR}
+      COMMAND_ERROR_IS_FATAL ANY)
+  endif()
 endif()
-file(COPY ${CMAKE_CURRENT_LIST_DIR}/dist/mp2mm DESTINATION ${CMAKE_BINARY_DIR}/bin)
+
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/release/Pixel3D/mp2mm")
+  file(COPY "${CMAKE_CURRENT_LIST_DIR}/release/Pixel3D/mp2mm" DESTINATION ${CMAKE_BINARY_DIR}/bin)
+endif()
 
 message(STATUS "Compiler")
 message(STATUS " - ID       \t: ${CMAKE_CXX_COMPILER_ID}")
@@ -65,6 +79,9 @@ option(GLFW_BUILD_DOCS OFF)
 option(ASSIMP_BUILD_ZLIB ON)
 option(ASSIMP_BUILD_TESTS OFF)
 option(ASSIMP_BUILD_ASSIMP_TOOLS OFF)
+# Bundled Assimp can emit compiler-version-specific warnings with GCC 14.
+# Keep those warnings visible without making third-party code fail the build.
+set(ASSIMP_WARNINGS_AS_ERRORS OFF CACHE BOOL "Treat Assimp warnings as errors" FORCE)
 if(WIN32)
   option(ASSIMP_RAPIDJSON_NO_MEMBER_ITERATOR OFF)
 endif()

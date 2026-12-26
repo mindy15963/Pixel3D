@@ -1,6 +1,8 @@
 #include "animation_component.h"
 
 #include "anim/animation.hpp"
+#include <algorithm>
+#include <cmath>
 
 namespace glcpp
 {
@@ -10,6 +12,14 @@ namespace glcpp
     }
     void AnimationComponent::init_animation()
     {
+        if (!animation_)
+        {
+            current_time_ = 0.0f;
+            custom_ticks_per_second_ = 24.0f;
+            fps_ = 24.0f;
+            is_stop_ = true;
+            return;
+        }
         if (animation_->get_ticks_per_second() >= 120)
         {
             custom_ticks_per_second_ = 24.0f;
@@ -20,7 +30,10 @@ namespace glcpp
         }
         current_time_ = 0.0f;
         fps_ = custom_ticks_per_second_;
-        is_stop_ = false;
+        // Show the imported bind pose first. Auto-playing an embedded FBX clip
+        // can move meshes out of view before the user has a chance to inspect
+        // the model or choose a compatible animation.
+        is_stop_ = true;
     }
     void AnimationComponent::play()
     {
@@ -79,6 +92,8 @@ namespace glcpp
 
     float AnimationComponent::get_origin_current_time(float time)
     {
+        if (!animation_ || animation_->get_ticks_per_second() <= 0.0f || custom_ticks_per_second_ <= 0.0f)
+            return 0.0f;
         auto origin_ticks_per_second = animation_->get_ticks_per_second();
         return time * origin_ticks_per_second / get_mutable_custom_tick_per_second();
     }
@@ -103,13 +118,18 @@ namespace glcpp
 
     float AnimationComponent::get_ticks_per_second_factor() const
     {
+        if (!animation_ || animation_->get_ticks_per_second() <= 0.0f)
+            return 0.0f;
         return custom_ticks_per_second_ / animation_->get_ticks_per_second();
     }
 
     const uint32_t AnimationComponent::get_custom_duration() const
     {
+        if (!animation_ || animation_->get_duration() <= 0.0f)
+            return 0;
         auto duration = animation_->get_duration();
-        return static_cast<uint32_t>(duration * get_ticks_per_second_factor());
+        const float scaled_duration = duration * get_ticks_per_second_factor();
+        return static_cast<uint32_t>(std::max(1.0f, std::ceil(scaled_duration)));
     }
 
     float &AnimationComponent::get_mutable_custom_tick_per_second()

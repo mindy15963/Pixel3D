@@ -24,12 +24,22 @@
 #endif
 
 #define ICON_SIZE ImGui::GetFont()->FontSize + 3
-#define GUI_ELEMENT_SIZE max(GImGui->FontSize + 10.f, 24.f)
+#define GUI_ELEMENT_SIZE std::max(GImGui->FontSize + 10.f, 24.f)
 #define DEFAULT_ICON_SIZE 32
 #define PI 3.141592f
 
 namespace ifd
 {
+	static std::filesystem::path NormalizeDriveRoot(const std::filesystem::path &path)
+	{
+#ifdef _WIN32
+		const std::string path_u8 = path.u8string();
+		if (path_u8.size() == 2 && path_u8[1] == ':')
+			return std::filesystem::u8path(path_u8 + "\\");
+#endif
+		return path;
+	}
+
 	static const char *GetDefaultFolderIcon();
 	static const char *GetDefaultFileIcon();
 
@@ -353,13 +363,16 @@ namespace ifd
 	FileDialog::FileData::FileData(const std::filesystem::path &path)
 	{
 		std::error_code ec;
-		Path = path;
-		IsDirectory = std::filesystem::is_directory(path, ec);
-		Size = std::filesystem::file_size(path, ec);
+		Path = NormalizeDriveRoot(path);
+		IsDirectory = std::filesystem::is_directory(Path, ec);
+		ec.clear();
+		Size = IsDirectory ? 0 : std::filesystem::file_size(Path, ec);
 
 		struct stat attr;
-		stat(path.u8string().c_str(), &attr);
-		DateModified = attr.st_ctime;
+		if (stat(Path.u8string().c_str(), &attr) == 0)
+			DateModified = attr.st_ctime;
+		else
+			DateModified = 0;
 
 		HasIconPreview = false;
 		IconPreview = nullptr;
@@ -996,17 +1009,13 @@ namespace ifd
 	}
 	void FileDialog::m_setDirectory(const std::filesystem::path &p, bool addHistory)
 	{
-		bool isSameDir = m_currentDirectory == p;
+		const std::filesystem::path normalized_path = NormalizeDriveRoot(p);
+		bool isSameDir = m_currentDirectory == normalized_path;
 
 		if (addHistory && !isSameDir)
 			m_backHistory.push(m_currentDirectory);
 
-		m_currentDirectory = p;
-#ifdef _WIN32
-		// drives don't work well without the backslash symbol
-		if (p.u8string().size() == 2 && p.u8string()[1] == ':')
-			m_currentDirectory = std::filesystem::u8path(p.u8string() + "\\");
-#endif
+		m_currentDirectory = normalized_path;
 
 		m_clearIconPreview();
 		m_content.clear(); // p == "" after this line, due to reference

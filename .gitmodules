@@ -10,9 +10,11 @@
 [submodule "external/assimp"]
 	path = external/assimp
 	url = https://github.com/mindy15963/assimp.git
+	branch = main
 [submodule "mediapipe-to-mixamo"]
 	path = mediapipe-to-mixamo
 	url = https://github.com/mindy15963/mediapipe-to-mixamo.git
+	branch = main
 [submodule "external/ImFileDialog"]
 	path = external/ImFileDialog
 	url = https://github.com/dfranx/ImFileDialog.git
